@@ -1,5 +1,6 @@
 import {
   addFoldChangeListener,
+  getHingeState,
   getReservedRegions,
 } from '@altuu/attachment-bridge';
 import { DuoLayoutContext, NOT_FOLDABLE, type DuoLayout } from '@altuu/ui';
@@ -34,9 +35,10 @@ export const FOLD_SETTLE_DELAYS_MS = [0, 100, 250, 500, 1000];
 
 /**
  * Feeds the iPhone Duo fold state to the layouts. Rotating resizes the window, so the
- * regions are read again then (also at the settle delays). Folding or unfolding does not resize it (the fold region
- * just turns active), so the native hinge event triggers a read too. Other devices report
- * no regions and never emit the event.
+ * regions are read again then (also at the settle delays). Folding or unfolding does not
+ * resize it (the fold region just turns active), so the native hinge event triggers a read
+ * too; it also fires when the first hinge update arrives after launch. Other devices report
+ * no hinge, which keeps the layout at `NOT_FOLDABLE`.
  */
 export function DuoLayoutProvider({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
@@ -46,15 +48,19 @@ export function DuoLayoutProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
 
     const read = () => {
-      void getReservedRegions().then((regions) => {
-        if (!cancelled) {
-          const next = deriveDuoLayout(regions, { width, height });
+      void Promise.all([getReservedRegions(), getHingeState()]).then(
+        ([regions, hinge]) => {
+          if (cancelled) {
+            return;
+          }
+
+          const next = deriveDuoLayout(regions, { width, height }, hinge);
 
           setLayout((previous) =>
             isSameLayout(previous, next) ? previous : next,
           );
-        }
-      });
+        },
+      );
     };
 
     let settleTimers: ReturnType<typeof setTimeout>[] = [];

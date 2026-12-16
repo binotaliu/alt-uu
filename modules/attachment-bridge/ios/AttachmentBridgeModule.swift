@@ -27,6 +27,11 @@ public final class AttachmentBridgeModule: Module {
     OnDestroy {
       self.downloader?.invalidate()
       self.downloader = nil
+
+      if #available(iOS 27.1, *), let observer = self.hingeObserver as? HingeStatusObserver {
+        observer.interaction.view?.removeInteraction(observer.interaction)
+        self.hingeObserver = nil
+      }
     }
 
     // Writes into WKWebsiteDataStore.default() only. react-native-webview 14 uses that store
@@ -201,6 +206,20 @@ public final class AttachmentBridgeModule: Module {
       ]
     }.runOnQueue(.main)
 
+    // iPhone Duo: the hinge status, or nil when the device has no hinge (every other iPhone), the
+    // OS predates iOS 27.1, or UIKit reports none in time. `UIHingeInteraction` is the only API that
+    // answers "is this a foldable" from the hardware; JS re-reads on the fold event if it arrives late.
+    AsyncFunction("getHingeState") { (promise: Promise) in
+      guard #available(iOS 27.1, *), let observer = self.ensureHingeObserver() else {
+        promise.resolve(nil)
+        return
+      }
+
+      observer.whenReported(timeout: 0.4) { status in
+        promise.resolve(status.map { ["status": $0] })
+      }
+    }.runOnQueue(.main)
+
     // iPhone Duo: the fold (division) and cameras (occlusion) as regions of the key window. Inactive
     // regions are included so JS can tell "not a foldable" (empty) from "foldable, currently flat".
     AsyncFunction("getReservedRegions") { () -> [[String: Any]] in
@@ -255,42 +274,44 @@ public final class AttachmentBridgeModule: Module {
     }.runOnQueue(.main)
   }
 
+  /// Attaches the hinge observer to the key window once; it stays for the module's lifetime so
+  /// `getHingeState` can answer from its latest update. Returns nil off iOS 27.1 or without a window.
+  @available(iOS 27.1, *)
+  private func ensureHingeObserver() -> HingeStatusObserver? {
+    if let observer = hingeObserver as? HingeStatusObserver {
+      return observer
+    }
+
+    let window = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+      .first { $0.isKeyWindow }
+
+    guard let window else {
+      return nil
+    }
+
+    let observer = HingeStatusObserver { [weak self] in
+      self?.sendEvent("onFoldChange", [:])
+    }
+    window.addInteraction(observer.interaction)
+    hingeObserver = observer
+
+    return observer
+  }
+
   private func startObservingHinge() {
     guard #available(iOS 27.1, *) else {
       return
     }
 
     DispatchQueue.main.async { [weak self] in
-      guard let self, self.hingeObserver == nil else {
-        return
-      }
-
-      let window = UIApplication.shared.connectedScenes
-        .compactMap { $0 as? UIWindowScene }
-        .flatMap { $0.windows }
-        .first { $0.isKeyWindow }
-
-      guard let window else {
-        return
-      }
-
-      let observer = HingeStatusObserver { [weak self] in
-        self?.sendEvent("onFoldChange", [:])
-      }
-      window.addInteraction(observer.interaction)
-      self.hingeObserver = observer
+      _ = self?.ensureHingeObserver()
     }
   }
 
   private func stopObservingHinge() {
-    DispatchQueue.main.async { [weak self] in
-      guard #available(iOS 27.1, *), let observer = self?.hingeObserver as? HingeStatusObserver else {
-        return
-      }
-
-      observer.interaction.view?.removeInteraction(observer.interaction)
-      self?.hingeObserver = nil
-    }
+    // The observer stays attached: `getHingeState` reads it even with no JS listener.
   }
 
   private func activeDownloader() -> AttachmentDownloader {
@@ -355,25 +376,71 @@ public final class AttachmentBridgeModule: Module {
   }
 }
 
-/// Wraps `UIHingeInteraction`, reporting only status changes (the handler also fires for every
-/// angle update, and once on attach with the initial state).
+/// Wraps `UIHingeInteraction`, remembering the latest hinge status. The handler fires once on
+/// attach with the initial state and again for every angle update; only status changes are
+/// forwarded, and a nil hinge (no hinge hardware, or out of a hinge hierarchy) is a state too.
 @available(iOS 27.1, *)
 private final class HingeStatusObserver {
   private(set) var interaction: UIHingeInteraction!
-  private var lastStatus: UIHinge.Status?
+  private var hasReported = false
+  private var status: String?
+  private var waiters: [HingeWaiter] = []
 
   init(onStatusChange: @escaping () -> Void) {
     interaction = UIHingeInteraction { [weak self] _, update in
-      guard let self, let status = update.hinge?.status, status != self.lastStatus else {
+      guard let self else {
         return
       }
 
-      let isInitial = self.lastStatus == nil
-      self.lastStatus = status
+      let next = update.hinge.map { Self.name(of: $0.status) }
+      let changed = !self.hasReported || next != self.status
+      self.hasReported = true
+      self.status = next
 
-      if !isInitial {
+      let pending = self.waiters
+      self.waiters = []
+      pending.forEach { $0.finish(next) }
+
+      if changed {
         onStatusChange()
       }
     }
+  }
+
+  /// Answers with the latest status once the first update arrived, or nil after `timeout` seconds.
+  func whenReported(timeout: TimeInterval, completion: @escaping (String?) -> Void) {
+    if hasReported {
+      completion(status)
+      return
+    }
+
+    let waiter = HingeWaiter(completion)
+    waiters.append(waiter)
+    DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+      self?.waiters.removeAll { $0 === waiter }
+      waiter.finish(nil)
+    }
+  }
+
+  private static func name(of status: UIHinge.Status) -> String {
+    switch status {
+    case .closed: return "closed"
+    case .partiallyOpen: return "partiallyOpen"
+    case .fullyOpen: return "fullyOpen"
+    default: return "unknown"
+    }
+  }
+}
+
+private final class HingeWaiter {
+  private var completion: ((String?) -> Void)?
+
+  init(_ completion: @escaping (String?) -> Void) {
+    self.completion = completion
+  }
+
+  func finish(_ status: String?) {
+    completion?(status)
+    completion = nil
   }
 }

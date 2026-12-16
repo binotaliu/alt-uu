@@ -31,6 +31,7 @@ export const {
   captureVideoFrame,
   getCornerInsets,
   getReservedRegions,
+  getHingeState,
 } = attachmentBridge;
 
 export default attachmentBridge;

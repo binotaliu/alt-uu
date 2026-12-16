@@ -10,6 +10,7 @@ jest.mock('@altuu/attachment-bridge', () =>
 );
 
 const mockGetRegions = mockNativeModule.getReservedRegions;
+const mockGetHinge = mockNativeModule.getHingeState;
 
 const division = (active: boolean) => ({
   kind: 'division' as const,
@@ -32,9 +33,52 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   mockGetRegions.mockReset().mockImplementation(async () => []);
+  mockGetHinge.mockReset().mockImplementation(async () => null);
 });
 
 describe('DuoLayoutProvider', () => {
+  beforeEach(() => {
+    mockGetHinge.mockResolvedValue({ status: 'fullyOpen' });
+  });
+
+  it('stays not foldable on a device without a hinge, even with a camera strip', async () => {
+    mockGetHinge.mockResolvedValue(null);
+    mockGetRegions.mockResolvedValue([
+      {
+        kind: 'occlusion',
+        active: true,
+        frame: { x: 0, y: 0, width: 440, height: 62 },
+      },
+    ]);
+    await render(
+      <DuoLayoutProvider>
+        <Probe />
+      </DuoLayoutProvider>,
+    );
+
+    expect(screen.getByTestId('probe').props.children).toBe('false:flat');
+  });
+
+  it('becomes foldable when the first hinge update arrives after launch', async () => {
+    mockGetHinge.mockResolvedValue(null);
+    mockGetRegions.mockResolvedValue([division(false)]);
+    await render(
+      <DuoLayoutProvider>
+        <Probe />
+      </DuoLayoutProvider>,
+    );
+
+    expect(screen.getByTestId('probe').props.children).toBe('false:flat');
+
+    mockGetHinge.mockResolvedValue({ status: 'fullyOpen' });
+    await act(async () => {
+      mockNativeModule.emitFoldChange();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByTestId('probe').props.children).toBe('true:flat');
+  });
+
   it('picks up folding from the hinge event without any window resize', async () => {
     mockGetRegions.mockResolvedValue([division(false)]);
     await render(

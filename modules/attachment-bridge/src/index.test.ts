@@ -12,6 +12,7 @@ import {
   fileExists,
   getCornerInsets,
   getReservedRegions,
+  getHingeState,
   isAttachmentBridgeError,
   previewFile,
   readLegacyNativePhpAppKey,
@@ -301,6 +302,24 @@ describe('getReservedRegions', () => {
     );
 
     await expect(getReservedRegions()).resolves.toEqual([]);
+  });
+});
+
+describe('getHingeState', () => {
+  it('returns the native hinge state', async () => {
+    mockNativeModule.getHingeState.mockResolvedValueOnce({ status: 'closed' });
+
+    await expect(getHingeState()).resolves.toEqual({ status: 'closed' });
+  });
+
+  it('returns null on a device without a hinge', async () => {
+    await expect(getHingeState()).resolves.toBeNull();
+  });
+
+  it('falls back to null when the native call fails', async () => {
+    mockNativeModule.getHingeState.mockRejectedValueOnce(new Error('boom'));
+
+    await expect(getHingeState()).resolves.toBeNull();
   });
 });
 

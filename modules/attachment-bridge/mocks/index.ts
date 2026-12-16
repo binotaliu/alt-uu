@@ -101,6 +101,7 @@ export function createMockAttachmentBridgeNativeModule(): MockAttachmentBridgeNa
     captureVideoFrame: jest.fn(),
     getCornerInsets: jest.fn(),
     getReservedRegions: jest.fn(),
+    getHingeState: jest.fn(),
     addListener: jest.fn(),
     emitDownloadProgress(event: DownloadProgressEvent) {
       listeners.forEach((listener) => listener(event));
@@ -147,6 +148,7 @@ export function createMockAttachmentBridgeNativeModule(): MockAttachmentBridgeNa
         height: 720,
       }));
       mock.getReservedRegions.mockReset().mockImplementation(async () => []);
+      mock.getHingeState.mockReset().mockImplementation(async () => null);
       mock.getCornerInsets.mockReset().mockImplementation(async () => ({
         top: 0,
         right: 0,
@@ -200,6 +202,7 @@ export const {
   captureVideoFrame,
   getCornerInsets,
   getReservedRegions,
+  getHingeState,
 } = attachmentBridge;
 
 export default attachmentBridge;

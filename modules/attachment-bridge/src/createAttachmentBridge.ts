@@ -7,6 +7,7 @@ import type {
   DownloadProgressEvent,
   DownloadResult,
   NativeBridgeCookie,
+  HingeState,
   ReservedRegion,
   PrintFileResult,
   SaveFileResult,
@@ -107,6 +108,12 @@ export type AttachmentBridge = {
    * Re-read when the window is resized: folding changes the window size.
    */
   getReservedRegions(): Promise<ReservedRegion[]>;
+  /**
+   * Hinge status of the device (iPhone Duo, iOS 27.1+), or `null` when it has no hinge, UIKit
+   * reports none in time, or the native module predates the function. A `null` right after
+   * launch can still turn into a state: the fold event fires when the first update arrives.
+   */
+  getHingeState(): Promise<HingeState | null>;
 };
 
 const NO_CORNER_INSETS: CornerInsets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -227,6 +234,17 @@ export function createAttachmentBridge(
         return await nativeModule.getReservedRegions();
       } catch {
         return [];
+      }
+    },
+    async getHingeState() {
+      if (typeof nativeModule.getHingeState !== 'function') {
+        return null;
+      }
+
+      try {
+        return await nativeModule.getHingeState();
+      } catch {
+        return null;
       }
     },
     async getCornerInsets() {

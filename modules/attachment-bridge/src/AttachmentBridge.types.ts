@@ -100,6 +100,14 @@ export type ReservedRegion = {
   frame: { x: number; y: number; width: number; height: number };
 };
 
+/**
+ * Hinge state of a foldable (iPhone Duo): `closed` shows the outer display, the open states the
+ * inner one. `unknown` is a status UIKit could not classify.
+ */
+export type HingeState = {
+  status: 'closed' | 'partiallyOpen' | 'fullyOpen' | 'unknown';
+};
+
 /** Points the window leaves free on each edge for system chrome (iPadOS 26 window controls). */
 export type CornerInsets = {
   top: number;
@@ -169,6 +177,7 @@ export interface AttachmentBridgeNativeModule {
   captureVideoFrame(url: string, seconds: number): Promise<VideoFrameResult>;
   getCornerInsets(): Promise<CornerInsets>;
   getReservedRegions(): Promise<ReservedRegion[]>;
+  getHingeState(): Promise<HingeState | null>;
   addListener<E extends keyof AttachmentBridgeModuleEvents>(
     eventName: E,
     listener: AttachmentBridgeModuleEvents[E],

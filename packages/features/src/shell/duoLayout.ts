@@ -1,10 +1,9 @@
-import type { ReservedRegion } from '@altuu/attachment-bridge';
+import type { HingeState, ReservedRegion } from '@altuu/attachment-bridge';
 import { NOT_FOLDABLE, type DuoLayout } from '@altuu/ui';
 
 /**
- * Shortest window side from which the iPhone Duo inner display is assumed; the outer
- * display is a phone-sized screen below it. No API names the display, so this is a size
- * heuristic to confirm in the Device Hub simulator.
+ * Shortest window side from which the iPhone Duo inner display is assumed when the hinge
+ * status cannot say (`unknown`); the outer display is a phone-sized screen below it.
  */
 export const INNER_DISPLAY_MIN_SHORT_SIDE = 500;
 
@@ -45,17 +44,24 @@ function barPlacement(
   };
 }
 
-/** Maps the native fold / camera regions and the window size to the layout flags. */
+/**
+ * Maps the hinge state, the native fold / camera regions and the window size to the layout
+ * flags. Only a device that reports a hinge is a foldable: camera cut-outs alone (a Dynamic
+ * Island can report a status-bar-high occlusion) never make one. The regions then supply the
+ * fold geometry and the bar placement.
+ */
 export function deriveDuoLayout(
   regions: readonly ReservedRegion[],
   window: { width: number; height: number },
+  hinge: HingeState | null,
 ): DuoLayout {
-  const divisions = regions.filter((region) => region.kind === 'division');
+  if (!hinge) {
+    return NOT_FOLDABLE;
+  }
 
-  // The closed outer display reports no division, only camera occlusions: a small one per
-  // camera and a large one flush with a window edge where the status area sits (the
-  // trailing edge in portrait, another edge when rotated). Nothing else on an iPhone
-  // reports a region that thick, so it identifies the outer display.
+  const fold =
+    regions.find((region) => region.kind === 'division' && region.active) ??
+    null;
   const statusStrip = regions.find(
     ({ kind, frame }) =>
       kind === 'occlusion' &&
@@ -66,17 +72,16 @@ export function deriveDuoLayout(
         frame.y + frame.height >= window.height - 1),
   );
 
-  if (divisions.length === 0 && !statusStrip) {
-    return NOT_FOLDABLE;
-  }
-
-  const fold = divisions.find((region) => region.active) ?? null;
+  // The hinge status follows the display that is lit, not an angle: closed is the outer
+  // display, the open states the inner one. `unknown` falls back to the window size.
   const display =
-    Math.min(window.width, window.height) >= INNER_DISPLAY_MIN_SHORT_SIDE
-      ? 'inner'
-      : 'outer';
-
-  const bar = barPlacement(statusStrip?.frame, window);
+    hinge.status === 'closed'
+      ? 'outer'
+      : hinge.status === 'partiallyOpen' || hinge.status === 'fullyOpen'
+        ? 'inner'
+        : Math.min(window.width, window.height) >= INNER_DISPLAY_MIN_SHORT_SIDE
+          ? 'inner'
+          : 'outer';
 
   return {
     isFoldable: true,
@@ -90,6 +95,6 @@ export function deriveDuoLayout(
     sideBar:
       display === 'outer' ||
       (display === 'inner' && window.width > window.height),
-    ...bar,
+    ...barPlacement(statusStrip?.frame, window),
   };
 }
