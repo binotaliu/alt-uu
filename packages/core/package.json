@@ -21,7 +21,7 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/hashes": "^2.4.0",
     "domhandler": "^6.0.1",
-    "domutils": "^4.0.2",
+    "domutils": "^4.1.0",
     "drizzle-orm": "^0.45.4",
     "htmlparser2": "^12.0.0"
   }
