@@ -63,6 +63,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           imageWidth: 240,
           backgroundColor: '#ececec',
           dark: { backgroundColor: '#181818' },
+          // Android 12+ clips the splash icon to a 192dp circle; at 240 the
+          // cap and the subtitle are cut off.
+          android: { imageWidth: 200 },
         },
       ],
       [
