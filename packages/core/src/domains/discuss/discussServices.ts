@@ -1,6 +1,7 @@
 import { UserFacingHttpError } from '../../errors/errors';
 import { dataGet, isRecord } from '../../http/encoding';
-import type { HunguDiscussClient } from '../../hungu/hunguApis';
+import type { HunguDiscussClient, HunguPageRange } from '../../hungu/hunguApis';
+import type { HunguPayloadResult } from '../../hungu/types';
 import type { AltUUDatabase } from '../../db/types';
 import { findBlockedReasons } from './blockedContents';
 import {
@@ -46,6 +47,13 @@ export interface DiscussServicesDeps {
 
 type Row = Record<string, unknown>;
 
+const PAGE_SIZE = 200;
+/** HUNGU is known to serve pages this long, so a shorter page is the last one. */
+const SHORTEST_FULL_PAGE = 50;
+/** Rows re-requested with each next page, so shifting rows leave no gap. */
+const PAGE_OVERLAP = 5;
+const WHISPER_CONCURRENCY = 4;
+
 function bad(message: string): never {
   throw new UserFacingHttpError(400, message);
 }
@@ -76,6 +84,37 @@ function payloadRows(payload: Record<string, unknown>): unknown[] {
   const rows = list !== undefined ? list : (dataGet(payload, 'data') ?? []);
 
   return Array.isArray(rows) ? rows : [];
+}
+
+/**
+ * Every row of a paged HUNGU list (the legacy app stopped at the first 50).
+ * HUNGU reports no total, so pages are read until one is short or brings
+ * nothing new.
+ */
+async function fetchAllRows(
+  fetchPage: (range: HunguPageRange) => Promise<HunguPayloadResult>,
+  keyOf: (row: Row) => string,
+): Promise<Row[]> {
+  const rows: Row[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+
+  for (;;) {
+    const { payload } = await fetchPage({ offset, size: PAGE_SIZE });
+    const page = payloadRows(payload).map(
+      (entry) => (isRecord(entry) ? entry : {}) as Row,
+    );
+    const fresh = page.filter((row) => !seen.has(keyOf(row)));
+
+    rows.push(...fresh);
+    fresh.forEach((row) => seen.add(keyOf(row)));
+
+    if (page.length < SHORTEST_FULL_PAGE || fresh.length === 0) {
+      return rows;
+    }
+
+    offset = Math.max(0, rows.length - PAGE_OVERLAP);
+  }
 }
 
 function optionalString(value: unknown): string | null {
@@ -194,9 +233,9 @@ export function createDiscussServices(deps: DiscussServicesDeps) {
         bad('Course ID and Board ID are required');
       }
 
-      const { payload } = await client.fetchBoardNodeList(boardId, keyword);
-      const rows = payloadRows(payload).map(
-        (entry) => (isRecord(entry) ? entry : {}) as Row,
+      const rows = await fetchAllRows(
+        (range) => client.fetchBoardNodeList(boardId, keyword, range),
+        (node) => phpString(node.node),
       );
       const blocked = await findBlockedReasons(
         db,
@@ -236,9 +275,9 @@ export function createDiscussServices(deps: DiscussServicesDeps) {
         bad('Course ID, Board ID, and Node ID are required');
       }
 
-      const { payload } = await client.fetchBoardReplyList(boardId, nodeId);
-      const rows = payloadRows(payload).map(
-        (entry) => (isRecord(entry) ? entry : {}) as Row,
+      const rows = await fetchAllRows(
+        (range) => client.fetchBoardReplyList(boardId, nodeId, range),
+        (post) => JSON.stringify([post.node, post.floor]),
       );
       const nodeOf = (post: Row): string | null =>
         typeof post.node === 'string' && post.node !== '' ? post.node : null;
@@ -248,16 +287,27 @@ export function createDiscussServices(deps: DiscussServicesDeps) {
         rows.map(nodeOf).filter((id): id is string => id !== null),
       );
       const posts: PostViewModel[] = [];
+      const whisperCountOf = (post: Row): number =>
+        isSet(post, 'whispercnt') ? phpInt(post.whispercnt) : 0;
+      const whispersByNode = new Map<string, WhisperViewModel[]>();
+      const whisperedNodes = rows
+        .filter((post) => whisperCountOf(post) > 0)
+        .map(nodeOf)
+        .filter((id): id is string => id !== null);
+
+      for (let i = 0; i < whisperedNodes.length; i += WHISPER_CONCURRENCY) {
+        await Promise.all(
+          whisperedNodes.slice(i, i + WHISPER_CONCURRENCY).map(async (id) => {
+            whispersByNode.set(id, await fetchWhispers(boardId, id));
+          }),
+        );
+      }
 
       for (const [index, post] of rows.entries()) {
         const postNode = nodeOf(post);
-        const whisperCount = isSet(post, 'whispercnt')
-          ? phpInt(post.whispercnt)
-          : 0;
+        const whisperCount = whisperCountOf(post);
         const whispers =
-          whisperCount > 0 && postNode !== null
-            ? await fetchWhispers(boardId, postNode)
-            : [];
+          postNode !== null ? (whispersByNode.get(postNode) ?? []) : [];
         const blockedReason =
           postNode !== null ? (blocked.get(postNode) ?? null) : null;
 

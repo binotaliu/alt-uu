@@ -473,7 +473,7 @@ describe('HunguClient', () => {
     const discuss = new HunguDiscussClient(client);
     const studyTime = new HunguStudyTimeClient(client);
 
-    await discuss.fetchBoardNodeList('b1');
+    await discuss.fetchBoardNodeList('b1', '', { offset: 0, size: 50 });
     await discuss.createPost({ boardId: 'b1', subject: 's', content: 'c' });
     await discuss.updatePost({ postId: 'p1', content: 'c2' });
     await discuss.createWhisper('b1', 'n1', 'hi');

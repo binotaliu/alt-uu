@@ -76,6 +76,11 @@ export class HunguCourseClient {
   }
 }
 
+export interface HunguPageRange {
+  offset: number;
+  size: number;
+}
+
 /** Port of legacy UUDiscussClient. */
 export class HunguDiscussClient {
   constructor(private readonly client: HunguClient) {}
@@ -88,19 +93,21 @@ export class HunguDiscussClient {
 
   fetchBoardNodeList(
     boardId: string,
-    keyword = '',
+    keyword: string,
+    { offset, size }: HunguPageRange,
   ): Promise<HunguPayloadResult> {
     return this.client.request('get-board-node-list', {
-      params: { offset: 0, size: 50, bid: boardId, keyword },
+      params: { offset, size, bid: boardId, keyword },
     });
   }
 
   fetchBoardReplyList(
     boardId: string,
     nodeId: string,
+    { offset, size }: HunguPageRange,
   ): Promise<HunguPayloadResult> {
     return this.client.request('get-board-reply-list', {
-      params: { offset: 0, size: 50, bid: boardId, nid: nodeId },
+      params: { offset, size, bid: boardId, nid: nodeId },
     });
   }
 

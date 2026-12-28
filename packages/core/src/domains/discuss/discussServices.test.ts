@@ -107,7 +107,52 @@ describe('discuss services', () => {
 
     expect(result).toEqual((golden.output as { json: unknown }).json);
     expect(result.nodes.map((node) => node.isRead)).toEqual([false, true]);
-    expect(requests[0].url).toContain('offset=0&size=50&bid=B-1');
+    expect(requests[0].url).toContain('offset=0&size=200&bid=B-1');
+  });
+
+  /** Serves `total` rows by row offset, never more than `cap` at a time. */
+  const paged = (total: number, cap: number) => (request: { url: string }) => {
+    const query = new URL(request.url).searchParams;
+    const offset = Number(query.get('offset'));
+    const size = Math.min(Number(query.get('size')), cap);
+    const list = Array.from({ length: total }, (_, index) => ({
+      node: `N-${index + 1}`,
+      floor: index + 1,
+    })).slice(offset, offset + size);
+
+    return { body: { code: 0, data: { list } } };
+  };
+
+  it.each([
+    ['replies', 'get-board-reply-list', 437, 200],
+    ['replies with a smaller server cap', 'get-board-reply-list', 130, 50],
+    ['topics', 'get-board-node-list', 437, 200],
+  ])('loads every page of %s', async (_name, action, total, cap) => {
+    const { services } = setup([[`*action=${action}*`, paged(total, cap)]]);
+    const ids =
+      action === 'get-board-reply-list'
+        ? (await services.listPosts('1001', 'B-1', 'N-1')).posts.map(
+            (post) => post.node,
+          )
+        : (await services.listNodes('1001', 'B-1')).nodes.map(
+            (node) => node.node,
+          );
+
+    expect(ids).toEqual(
+      Array.from({ length: total }, (_, index) => `N-${index + 1}`),
+    );
+  });
+
+  it('stops when HUNGU ignores the offset', async () => {
+    const list = Array.from({ length: 60 }, (_, index) => ({
+      node: `N-${index}`,
+    }));
+    const { services, requests } = setup([
+      ['*action=get-board-node-list*', { body: { data: { list } } }],
+    ]);
+
+    expect((await services.listNodes('1001', 'B-1')).nodes).toHaveLength(60);
+    expect(requests).toHaveLength(2);
   });
 
   it('marks blocked nodes and posts', async () => {
