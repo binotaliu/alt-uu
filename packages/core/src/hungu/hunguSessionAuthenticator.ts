@@ -173,7 +173,11 @@ export class HunguSessionAuthenticator {
   ): Promise<boolean> {
     const credentials = await this.deps.accounts.get();
 
+    // No usable password (none stored, or it can no longer be decrypted) is
+    // treated like a rejected one.
     if (credentials === null) {
+      await this.deps.accounts.forget(undefined, false);
+
       return false;
     }
 

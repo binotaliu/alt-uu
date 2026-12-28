@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import type { CredentialCipher } from '../db/cipher';
+import { DecryptionError, type CredentialCipher } from '../db/cipher';
 import { accounts } from '../db/schema';
 import type { AltUUDatabase } from '../db/types';
 import type { Clock } from '../platform';
@@ -30,6 +30,7 @@ class EncryptedSessionStore<
     private readonly column: SessionColumn,
   ) {}
 
+  /** An unreadable session reads as missing, so the caller logs in again. */
   async get(accountId?: AccountId): Promise<TSession | null> {
     const row = await this.resolve(accountId);
     const payload = row?.[this.column] ?? null;
@@ -38,10 +39,18 @@ class EncryptedSessionStore<
       return null;
     }
 
-    return this.deps.cipher.decryptJson<TSession>(
-      payload,
-      COLUMN_PURPOSE[this.column],
-    );
+    try {
+      return await this.deps.cipher.decryptJson<TSession>(
+        payload,
+        COLUMN_PURPOSE[this.column],
+      );
+    } catch (error) {
+      if (error instanceof DecryptionError) {
+        return null;
+      }
+
+      throw error;
+    }
   }
 
   async put(session: TSession, accountId?: AccountId): Promise<void> {

@@ -1,5 +1,5 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
-import type { CredentialCipher } from '../db/cipher';
+import { DecryptionError, type CredentialCipher } from '../db/cipher';
 import { accounts } from '../db/schema';
 import type { AltUUDatabase } from '../db/types';
 import type { Clock } from '../platform';
@@ -32,6 +32,7 @@ export class AccountCredentialsStore implements CredentialsStore {
     },
   ) {}
 
+  /** An unreadable password reads as missing. */
   async get(accountId?: AccountId): Promise<AccountCredentials | null> {
     const row = await resolveAccountRow(
       this.deps.db,
@@ -43,10 +44,21 @@ export class AccountCredentialsStore implements CredentialsStore {
       return null;
     }
 
-    return {
-      username: row.username,
-      password: await this.deps.cipher.decrypt(row.password, PASSWORD_PURPOSE),
-    };
+    try {
+      return {
+        username: row.username,
+        password: await this.deps.cipher.decrypt(
+          row.password,
+          PASSWORD_PURPOSE,
+        ),
+      };
+    } catch (error) {
+      if (error instanceof DecryptionError) {
+        return null;
+      }
+
+      throw error;
+    }
   }
 
   /**

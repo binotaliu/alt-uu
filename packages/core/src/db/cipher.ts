@@ -55,6 +55,17 @@ export function base64ToBytes(value: string): Uint8Array {
 }
 
 /**
+ * The payload cannot be read with the current data key, e.g. the database was
+ * restored from a backup that does not carry the key.
+ */
+export class DecryptionError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('Stored secret could not be decrypted.', options);
+    this.name = 'DecryptionError';
+  }
+}
+
+/**
  * AES-256-GCM encryption for secrets stored in SQLite (passwords and
  * sessions). The random 256-bit data key lives in {@link SecureStorage}; the
  * database only ever sees `v1:<base64(nonce || ciphertext || tag)>`.
@@ -88,13 +99,20 @@ export class CredentialCipher {
     }
 
     const key = await this.resolveDataKey();
-    const bytes = base64ToBytes(payload.slice(PAYLOAD_PREFIX.length));
-    const nonce = bytes.slice(0, NONCE_BYTES);
-    const sealed = bytes.slice(NONCE_BYTES);
 
-    return new TextDecoder().decode(
-      gcm(key, nonce, encode(purpose)).decrypt(sealed),
-    );
+    // Only this step is wrapped: a secure storage failure above (e.g. a locked
+    // keychain) must not look like a lost secret.
+    try {
+      const bytes = base64ToBytes(payload.slice(PAYLOAD_PREFIX.length));
+      const nonce = bytes.slice(0, NONCE_BYTES);
+      const sealed = bytes.slice(NONCE_BYTES);
+
+      return new TextDecoder().decode(
+        gcm(key, nonce, encode(purpose)).decrypt(sealed),
+      );
+    } catch (error) {
+      throw new DecryptionError({ cause: error });
+    }
   }
 
   async encryptJson(value: unknown, purpose: string): Promise<string> {
